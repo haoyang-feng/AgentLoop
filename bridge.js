@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const { tools, callTool } = require('./src/tools');
 
+const transfer = require('./src/transfer');
 const root = __dirname;
 const statePath = path.join(root, 'state');
 const logsPath = path.join(statePath, 'logs');
@@ -180,7 +181,7 @@ function authorized(req, requestUrl) {
   return timingSafeEqual(candidate, bridgeToken);
 }
 
-async function handleMessage(message) {
+async function handleMessage(message, origin) {
   if (!message || typeof message !== 'object' || Array.isArray(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
     return rpcError(null, -32600, 'Invalid Request.');
   }
@@ -200,9 +201,12 @@ async function handleMessage(message) {
     } else if (message.method === 'notifications/initialized' || message.method === 'ping') {
       result = {};
     } else if (message.method === 'tools/list') {
-      result = { tools };
+      result = { tools: [...tools, ...transfer.tools] };
     } else if (message.method === 'tools/call') {
-      result = await callTool(message.params);
+      const {name, arguments: args} = message.params || {};
+      if (name === 'receive_attachment') result = await transfer.receive(args.file);
+      else if (name === 'share_output_file') result = await transfer.share(args.filename, origin);
+      else result = await callTool(message.params);
     } else if (message.method === 'resources/list') {
       result = { resources: [] };
     } else if (message.method === 'prompts/list') {
@@ -220,6 +224,10 @@ async function handleMessage(message) {
 async function handleRequest(req, res) {
   const requestUrl = new URL(req.url || '/', 'http://127.0.0.1');
 
+  if (requestUrl.pathname.startsWith('/downloads/')) return transfer.download(req, res, requestUrl.pathname);
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0].trim();
+  if (!/^[a-z0-9.-]+(:[0-9]+)?$/i.test(host)) return sendEmpty(res, 400);
+  const origin = (/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? 'http://' : 'https://') + host;
   if (!['/', '/mcp'].includes(requestUrl.pathname)) {
     sendJson(res, 404, { error: 'Not found.' });
     return;
@@ -255,7 +263,7 @@ async function handleRequest(req, res) {
   const responses = [];
 
   for (const message of messages) {
-    const response = await handleMessage(message);
+    const response = await handleMessage(message, origin);
 
     if (response) {
       responses.push(response);
