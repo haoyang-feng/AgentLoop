@@ -14,8 +14,12 @@ const markdown = Buffer.from('\ufeff# 附件\r\n原始字节 ☕\r\n');
 const limit = 32 * 1024 * 1024;
 const fixtureToken = 'isolated-test-token';
 
-function start(t, root, entry) {
-  const env = { ...process.env, AGENTLOOP_CONFIG_PATH: path.join(root, 'config.json') };
+function start(t, root, entry, workspace = path.join(root, 'workspace')) {
+  const env = {
+    ...process.env,
+    AGENTLOOP_CONFIG_PATH: path.join(root, 'config.json'),
+    AGENTLOOP_WORKSPACE_PATH: workspace,
+  };
   const child = spawn(process.execPath, ['--require', './attachment-runtime.cjs', entry], { cwd: root, env });
   const closed = once(child, 'close');
   t.after(async () => {
@@ -62,7 +66,8 @@ test('ChatGPT attachment tools on AgentLoop transports', { timeout: 30000 }, asy
   ]);
 
   await t.test('tunnel stdio preserves file metadata, downloads bytes and hands Codex the path', async t => {
-    const child = start(t, root, 'tools/status-mcp.cjs');
+    const workspace = path.join(root, 'existing-workspace');
+    const child = start(t, root, 'tools/status-mcp.cjs', workspace);
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     let id = 0;
     const rpc = async (method, params) => {
@@ -81,14 +86,17 @@ test('ChatGPT attachment tools on AgentLoop transports', { timeout: 30000 }, asy
     const file = attachment('markdown', { file_name: '笔记.md', mime_type: 'text/markdown' });
     const firstReply = await callReceive(rpc, file);
     const first = firstReply.structuredContent;
-    const second = (await callReceive(rpc, file)).structuredContent;
+    const second = (await callReceive(rpc, {
+      ...file,
+      download_url: file.download_url.replace('files.oaiusercontent.com', 'oaisdmntprwestus3.blob.core.windows.net'),
+    })).structuredContent;
     const unnamed = (await callReceive(rpc, attachment())).structuredContent;
     assert.deepEqual(JSON.parse(firstReply.content[0].text), first);
     assert.notEqual(first.absolutePath, second.absolutePath);
     assert.equal(path.basename(unnamed.absolutePath), 'attachment.bin');
     for (const result of [first, second, unnamed]) {
       assert.equal(result.bytes, markdown.length);
-      assert.equal(result.absolutePath, path.join(root, 'workspace', result.path));
+      assert.equal(result.absolutePath, path.join(workspace, result.path));
       assert.deepEqual(await fs.readFile(result.absolutePath), markdown);
     }
 
@@ -109,6 +117,7 @@ test('ChatGPT attachment tools on AgentLoop transports', { timeout: 30000 }, asy
     await rejects({ file_id: 'file_fixture' }, /download_url and file_id/);
     await rejects(attachment('markdown', { download_url: 'invalid fixture-secret' }), /Invalid attachment download URL/);
     await rejects(attachment('markdown', { download_url: 'https://example.invalid/fixture-secret' }), /Unsupported attachment origin/);
+    await rejects(attachment('markdown', { download_url: 'https://another-account.blob.core.windows.net/markdown' }), /Unsupported attachment origin/);
     await rejects(attachment('markdown', { file_name: '..\\筆記.md' }), /Invalid filename/);
     await rejects(attachment('expired'), /HTTP 403/);
     await rejects(attachment('redirect'), /redirected/);
@@ -118,7 +127,7 @@ test('ChatGPT attachment tools on AgentLoop transports', { timeout: 30000 }, asy
     const boundary = (await callReceive(rpc, attachment('at-limit'))).structuredContent;
     assert.equal(boundary.bytes, limit);
     assert.equal((await fs.stat(boundary.absolutePath)).size, limit);
-    const inbox = path.join(root, 'workspace', 'inbox');
+    const inbox = path.join(workspace, 'inbox');
     assert.equal((await fs.readdir(inbox)).length, 4);
     await rejects(attachment('over-limit'), /32 MiB/);
     assert.equal((await fs.readdir(inbox)).length, 4);

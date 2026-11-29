@@ -151,6 +151,8 @@ For a ChatGPT attachment, ask the connected chat to use `receive_attachment` fir
 
 If your ChatGPT connection uses [OpenAI Secure MCP Tunnel with the stdio adapter](https://github.com/openai/tunnel-client/blob/v0.0.21/docs/connectors.md), its main channel should run `node tools/status-mcp.cjs` from this checkout (or use the script's absolute path). After updating the server, [refresh the existing ChatGPT connection](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata) and confirm that it lists `receive_attachment`. If a fresh attachment is rejected at the origin check, record only the URL's scheme, hostname, and port when diagnosing it. Keep the signed URL and file contents out of logs.
 
+When installing the adapter from a separate checkout, set `AGENTLOOP_CONFIG_PATH` to the active AgentLoop configuration file and `AGENTLOOP_WORKSPACE_PATH` to its existing workspace directory. File receipts and dashboard tools then use the same local paths as the active installation.
+
 For a queued one-shot task, pass `mode: "background"` to `dispatch_task`. An explicit `engine: "claude"` also uses the queue. Background execution uses the daemon's configured engine when `engine` is omitted. Use `start_loop` for a multi-cycle worker/critic loop.
 
 ## Try the demo loop

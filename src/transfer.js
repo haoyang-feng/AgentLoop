@@ -5,8 +5,9 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { createWriteStream } = require('node:fs');
 
-const workspace = path.resolve(__dirname, '../workspace');
+const workspace = path.resolve(process.env.AGENTLOOP_WORKSPACE_PATH || path.join(__dirname, '../workspace'));
 const limit = 32 * 1024 * 1024;
+const chatgptAttachmentStorageHost = 'oaisdmntprwestus3.blob.core.windows.net';
 const links = new Map();
 const text = value => ({ content: [{ type: 'text', text: value }] });
 const receiveTool = {
@@ -72,7 +73,8 @@ async function receive(file) {
   if (url.protocol !== 'https:' || url.port || url.username || url.password) {
     throw new AttachmentError('Unsupported attachment origin. Expected a plain HTTPS origin on the default port.');
   }
-  if (!/(^|\.)(oaiusercontent\.com|chatgpt\.com|openai\.com)$/.test(url.hostname)) {
+  if (url.hostname !== chatgptAttachmentStorageHost &&
+      !/(^|\.)(oaiusercontent\.com|chatgpt\.com|openai\.com)$/.test(url.hostname)) {
     throw new AttachmentError('Unsupported attachment origin. The download host is outside the configured OpenAI domains.');
   }
   const filename = safeName(file.file_name === undefined ? 'attachment.bin' : file.file_name);
