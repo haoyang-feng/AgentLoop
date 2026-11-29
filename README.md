@@ -147,6 +147,10 @@ On Windows, `dispatch_task` defaults to opening a new Codex Desktop conversation
 
 AgentLoop submits the prompt to a new Codex conversation in that project and asks Windows to open its `codex://threads/...` link. The response includes the conversation ID and link. The run uses a local Codex App Server and the AgentLoop timeout. The explicit `dispatch_foreground` tool also accepts these arguments.
 
+For a ChatGPT attachment, ask the connected chat to use `receive_attachment` first and then pass the tool's `absolutePath` to Codex in the task prompt. The path points to a file in AgentLoop's `workspace/inbox`. Each receipt gets its own directory so uploads with the same name can coexist. This tool accepts one file at a time, up to 32 MiB, and downloads it during the call using the [temporary URL supplied by ChatGPT](https://developers.openai.com/plugins/reference#define-file-inputs).
+
+If your ChatGPT connection uses [OpenAI Secure MCP Tunnel with the stdio adapter](https://github.com/openai/tunnel-client/blob/v0.0.21/docs/connectors.md), its main channel should run `node tools/status-mcp.cjs` from this checkout (or use the script's absolute path). After updating the server, [refresh the existing ChatGPT connection](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata) and confirm that it lists `receive_attachment`. If a fresh attachment is rejected at the origin check, record only the URL's scheme, hostname, and port when diagnosing it. Keep the signed URL and file contents out of logs.
+
 For a queued one-shot task, pass `mode: "background"` to `dispatch_task`. An explicit `engine: "claude"` also uses the queue. Background execution uses the daemon's configured engine when `engine` is omitted. Use `start_loop` for a multi-cycle worker/critic loop.
 
 ## Try the demo loop

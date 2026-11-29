@@ -9,19 +9,45 @@ const workspace = path.resolve(__dirname, '../workspace');
 const limit = 32 * 1024 * 1024;
 const links = new Map();
 const text = value => ({ content: [{ type: 'text', text: value }] });
-const fileSchema = {
-  type: 'object', properties: Object.fromEntries(['download_url', 'file_id', 'mime_type', 'file_name'].map(key => [key, { type: 'string' }])),
-  required: ['download_url', 'file_id'],
+const receiveTool = {
+  name: 'receive_attachment',
+  description: 'Save a file attached in ChatGPT to the AgentLoop inbox. When sending this file to Codex, call this tool first and include the returned absolutePath in the task prompt.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      file: {
+        type: 'object',
+        properties: {
+          download_url: { type: 'string' },
+          file_id: { type: 'string' },
+          mime_type: { type: 'string' },
+          file_name: { type: 'string' },
+        },
+        required: ['download_url', 'file_id'],
+        additionalProperties: false,
+      },
+    },
+    required: ['file'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  _meta: { 'openai/fileParams': ['file'] },
 };
-const tools = [
-  { name: 'receive_attachment', description: 'Receive a ChatGPT attachment in the dispatch workspace. Include its returned relative path in the task prompt.',
-    inputSchema: {type:'object', properties:{file:fileSchema}, required:['file']}, _meta:{'openai/fileParams':['file']} },
-  { name: 'share_output_file', description: 'Create a 15-minute download link for a finished file placed directly in workspace/outbox. Return the link to the user.',
-    inputSchema: {type:'object', properties:{filename:{type:'string'}}, required:['filename']} },
-];
+
+const shareTool = {
+  name: 'share_output_file',
+  description: 'Create a 15-minute download link for a finished file placed directly in workspace/outbox. Return the link to the user.',
+  inputSchema: { type: 'object', properties: { filename: { type: 'string' } }, required: ['filename'] },
+};
+
+class AttachmentError extends Error {}
 
 function safeName(name) {
-  if (typeof name !== 'string' || !name || name.length > 180 || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) throw Error('Invalid filename.');
+  const deviceName = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/i;
+  if (typeof name !== 'string' || !name || name.length > 180 ||
+      /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name) || deviceName.test(name)) {
+    throw new AttachmentError('Invalid filename.');
+  }
   return name;
 }
 
@@ -33,26 +59,56 @@ async function directory(name) {
 }
 
 async function receive(file) {
-  const url = new URL(file.download_url);
-  if (url.protocol !== 'https:' || url.port || url.username || url.password ||
-      !/(^|\.)(oaiusercontent\.com|chatgpt\.com|openai\.com)$/.test(url.hostname)) throw Error('Unsupported attachment origin.');
-  const filename = safeName(file.file_name || 'attachment.bin');
-  const response = await fetch(url, {redirect:'error', signal:AbortSignal.timeout(90000)});
-  if (!response.ok || !response.body) throw Error('Attachment download failed. Reattach the file and retry.');
-  const folder = await fs.mkdtemp(path.join(await directory('inbox'), 'upload-'));
-  const dest = path.join(folder, filename);
-  let bytes = 0;
-  const counter = new Transform({transform(chunk, enc, done) {
-    bytes += chunk.length;
-    if (bytes > limit) return done(Error('File exceeds 32 MiB.'));
-    done(null, chunk);
-  }});
+  if (typeof file?.file_id !== 'string' || !file.file_id.trim() ||
+      typeof file.download_url !== 'string' || !file.download_url.trim()) {
+    throw new AttachmentError('Expected a ChatGPT file attachment with download_url and file_id. Attach the file and retry.');
+  }
+  let url;
   try {
-    await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(dest,{flags:'wx'}));
-    return text(JSON.stringify({path:path.relative(workspace,dest), bytes}));
+    url = new URL(file.download_url);
+  } catch {
+    throw new AttachmentError('Invalid attachment download URL. Reattach the file and retry.');
+  }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) {
+    throw new AttachmentError('Unsupported attachment origin. Expected a plain HTTPS origin on the default port.');
+  }
+  if (!/(^|\.)(oaiusercontent\.com|chatgpt\.com|openai\.com)$/.test(url.hostname)) {
+    throw new AttachmentError('Unsupported attachment origin. The download host is outside the configured OpenAI domains.');
+  }
+  const filename = safeName(file.file_name === undefined ? 'attachment.bin' : file.file_name);
+  const signal = AbortSignal.timeout(90000);
+  let folder;
+  let response;
+  let bytes = 0;
+  try {
+    response = await fetch(url, { redirect: 'manual', signal });
+    if (response.status >= 300 && response.status < 400) {
+      throw new AttachmentError('Attachment download redirected. Reattach the file and retry.');
+    }
+    if (response.status !== 200 || !response.body) {
+      throw new AttachmentError(`Attachment download failed (HTTP ${response.status}). Reattach the file and retry.`);
+    }
+    if (Number(response.headers.get('content-length')) > limit) {
+      throw new AttachmentError('Attachment exceeds 32 MiB.');
+    }
+
+    folder = await fs.mkdtemp(path.join(await directory('inbox'), 'upload-'));
+    const dest = path.join(folder, filename);
+    const counter = new Transform({
+      transform(chunk, encoding, done) {
+        bytes += chunk.length;
+        if (bytes > limit) return done(new AttachmentError('Attachment exceeds 32 MiB.'));
+        done(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(dest, { flags: 'wx' }), { signal });
+    return { path: path.relative(workspace, dest), absolutePath: dest, bytes };
   } catch (error) {
-    await fs.rm(folder, {recursive:true, force:true});
-    throw error;
+    if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
+    if (folder) await fs.rm(folder, { recursive: true, force: true }).catch(() => {});
+    if (error instanceof AttachmentError) throw error;
+    if (signal.aborted) throw new AttachmentError('Attachment download timed out. Reattach the file and retry.');
+    throw new AttachmentError('Attachment transfer failed. Reattach the file and retry. If it persists, check connectivity and inbox storage.');
   }
 }
 
@@ -81,4 +137,4 @@ function download(req,res,pathname) {
     'content-disposition':"attachment; filename*=UTF-8''" + encodeURIComponent(entry.filename).replace(/'/g,'%27')});
   res.end(entry.data);
 }
-module.exports = {tools,receive,share,download};
+module.exports = { receiveTool, shareTool, receive, share, download };

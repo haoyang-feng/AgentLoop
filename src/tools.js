@@ -3,6 +3,7 @@ const http = require('node:http');
 
 const store = require('./store');
 const codexDesktop = require('./codex-desktop');
+const { receiveTool, receive } = require('./transfer');
 
 // A non-numeric config value reaches http.request as-is and fails every tool call.
 function dashboardPort() {
@@ -104,6 +105,7 @@ const projectInput = {
 };
 
 const tools = [
+  receiveTool,
   {
     name: 'agentloop_status',
     description: 'Read the current AgentLoop status.',
@@ -214,6 +216,14 @@ async function callTool(params) {
   const args = params && params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
     ? params.arguments
     : {};
+
+  if (name === receiveTool.name) {
+    try {
+      return toolResult(await receive(args.file));
+    } catch (error) {
+      return toolFailure(error.message);
+    }
+  }
 
   if (name === 'agentloop_status') {
     try {

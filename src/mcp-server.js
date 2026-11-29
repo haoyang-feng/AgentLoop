@@ -80,7 +80,7 @@ process.stdin.on('data', (chunk) => {
     try {
       message = JSON.parse(line);
     } catch {
-      log(`bad json: ${line.slice(0, 200)}`);
+      log('bad JSON');
       continue;
     }
 
