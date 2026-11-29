@@ -1,248 +1,99 @@
-# AgentLoop
+# AgentLoop V2
 
-Self-improving fresh-context loops for coding work you can watch.
+简体中文 · [English](README.en.md)
 
-![AgentLoop dashboard showing a worker and critic loop](docs/dashboard.png)
+在 ChatGPT 或 Claude 里规划任务，把执行交给本机的 Codex 或 Claude Code。你可以从聊天直接打开 Codex 桌面会话，也可以用后台队列和多轮工作流程推进项目，并在本机仪表盘查看进度。
 
-[Watch the demo](https://youtu.be/4zRdMMzh3C8) | [Try the replay](https://agentloop-replay.vercel.app) - a real recorded run in the live dashboard
+![AgentLoop 仪表盘显示执行与审查流程](docs/dashboard.png)
 
-## What's new in v2.0.0
+[查看 V2 发布说明](https://github.com/haoyang-feng/AgentLoop/releases/tag/v2.0.0) · [快速开始](#快速开始) · [看演示](https://youtu.be/4zRdMMzh3C8) · [体验仪表盘回放](https://agentloop-replay.vercel.app)
 
-- **Open tasks in Codex Desktop.** One-shot Codex requests from a connected chat open a new conversation in the specified Windows desktop project by default. The chat receives a link to that conversation. Queued execution is available for background work and Claude Code.
-- **Send original ChatGPT attachments to your machine.** Attach a file in ChatGPT and ask AgentLoop to save it to the local inbox. AgentLoop saves the original bytes and returns the path Codex can read. You can transfer one file per call, up to 32 MiB.
-- **Use the same attachment tool over HTTP or the tunnel's stdio adapter.** An existing ChatGPT connection may need its tool list refreshed after upgrading.
+## V2 更新
 
-All 88 automated tests passed for this release. A live ChatGPT upload also produced a local Markdown file that matched the original byte for byte.
+- **Codex 桌面前台拉起。** 从聊天发送一次性 Codex 任务时，AgentLoop 默认在指定的 Windows Codex 桌面项目中打开新会话，并返回会话链接。明确指定后台执行、或指定 Claude Code 时，任务进入后台队列。
+- **ChatGPT 附件原文件直传。** 在 ChatGPT 上传文件后，AgentLoop 可以把原始字节保存到本机收件箱，再把本地路径交给 Codex。每次传一个文件，上限为 32 MiB。同名文件分别保存在独立目录。
+- **HTTP 和安全隧道都支持收件。** AgentLoop 的 HTTP 桥接器和 Secure MCP Tunnel 的 stdio 适配器都公布收件工具。升级后，如果聊天里缺少收件工具，可刷新现有连接的工具清单。
 
-[Read the release notes](https://github.com/haoyang-feng/AgentLoop/releases/tag/v2.0.0) · [Get started](#quickstart) · [Connect ChatGPT or Claude](#connect-a-chat-client)
+本版通过 88 项自动化测试。实际从 ChatGPT 上传的 Markdown 文件落盘后，也已与原文件逐字节比对。
 
-## What you can do
+## 功能总览
 
-| Feature | How it works |
+| 功能 | 用法 |
 | --- | --- |
-| Codex Desktop dispatch | Send a one-shot prompt to a saved Windows project and open the resulting conversation. |
-| Background dispatch | Queue a one-shot task for Codex CLI or Claude Code and follow its status and transcript in the dashboard. |
-| Worker and critic loops | Walk a multi-task `PLAN.md` with a fresh worker and critic for each cycle. Carry progress in `STATE.md` and evaluate results against `GUIDELINES.md`. |
-| Retries and polish | Retry a task with the critic's fixes, mark it blocked if it runs out of retries, or keep improving a passing run with optional polish cycles. |
-| Git checkpoints | Record local commits at task boundaries and show the checkpoint for each completed or blocked item. |
-| Live dashboard | Launch loops, track the queue and cycle timeline, read transcripts and messages, and cancel background work. |
-| Chat integration | Query status, start tasks and loops, and post questions or results to the dashboard through MCP. |
-| File transfer | Save ChatGPT uploads to the local inbox. With the HTTP bridge, share finished files from the local outbox using 15-minute download links. |
+| Codex 桌面前台派单 | 按保存的项目名、绝对路径或项目 ID 打开新会话，并把任务交给 Codex。 |
+| 后台一次性任务 | 把任务交给 Codex CLI 或 Claude Code，查看队列、日志和结果。 |
+| 多轮执行与审查 | 按 `PLAN.md` 逐项执行，每轮使用新的执行者和审查者。通过 `STATE.md` 记录进度，通过 `GUIDELINES.md` 约定验收标准。 |
+| 重试、阻塞和打磨 | 审查失败时把具体修正意见带入下一轮。耗尽重试次数的项目会标为阻塞。开启打磨模式后，通过审查的项目可以继续改进。 |
+| 本地 Git 检查点 | 在完成任务、标记阻塞和最终通过时保存本地提交，便于对比改动和定位进度。 |
+| 本机仪表盘 | 启动或取消后台任务，查看排队状态、逐轮结果、日志、问题和完成摘要。 |
+| MCP 聊天集成 | 从 ChatGPT 或 Claude 查询状态、派单、启动多轮任务或给仪表盘发送消息。 |
+| 文件收发 | 将 ChatGPT 附件保存到本机。通过 HTTP 桥接器还可以为本机发件箱中的成果生成有效期为 15 分钟的下载链接。 |
 
-## What it is
+## 快速开始
 
-Plan a goal in Claude or ChatGPT, then let it rip. AgentLoop is a local orchestration daemon for coding agents: each cycle starts a fresh worker, work carries forward in project files, a fresh critic enforces your rubric, and the whole run is watchable on a local dashboard.
-
-Codex CLI and Claude Code both run as engines. Pick one per loop from the dashboard, or per task through the bridge.
-
-AgentLoop is for solo developers who run long agent tasks across multiple projects and cannot supervise every session.
-
-It exists because running coding agents by hand means shuttling plans between a chat and a terminal all day, and quality slips the moment you stop watching.
-
-Your standards live in GUIDELINES.md and the critic enforces them every cycle, so you supervise the work without babysitting it.
-
-## Why sequential fresh-context
-
-Long-running chats collect stale assumptions and irrelevant context. That is context rot. AgentLoop starts a new engine process for every worker and critic session, so no prior chat history follows them. The durable context is the project itself plus concrete critic fixes. That keeps a loop bounded, easier to leave unattended, and less likely to spend tokens re-reading an ever-growing conversation.
-
-A loop is intentionally sequential. Independent queued tasks can run up to `maxConcurrent`, but one loop does not create a parallel swarm that races across the same project.
-
-```text
-Claude or ChatGPT -> MCP bridge -> daemon -> worker/critic cycles -> dashboard
-```
-
-## How it works
-
-- **Background dispatch** sends a one-shot task to `POST /api/dispatch`. Its file moves from pending to running to done, with a transcript and dashboard cancellation.
-- **Loop** runs a project cycle by cycle. A worker reads `PLAN.md` and `STATE.md`, makes one increment, updates state, and exits. A fresh critic then reads `PLAN.md`, `GUIDELINES.md`, the worker output, and the project files. The next worker is a new process.
-- **Polish mode** is an optional loop flag: after the first PASS, remaining cycles become polish cycles where the critic re-verifies the guidelines and proposes one improvement per cycle until it verdicts SHIP.
-- **Critic contract** requires the final line to be exactly `VERDICT: PASS`, `VERDICT: FAIL - <concrete fixes>`, or `VERDICT: CONTINUE - done: <item>; next: <item>`. FAIL becomes injected fix notes for the next worker; CONTINUE records a finished PLAN.md item and starts a fresh worker on the next one; PASS means every unblocked plan item is complete and ends the loop unless polish mode is on. Polish cycles end with `VERDICT: IMPROVE - <one improvement>` or `VERDICT: SHIP`. `maxCycles` is capped at 1 to 50 and defaults to 3.
-- **Stuck tasks get skipped.** `taskRetries` (1 to 10, default 3) caps consecutive FAIL cycles per task; at the cap the task is marked blocked, later workers and critics skip it, and the loop ends `partial` if the rest passes or `incomplete` if the cycle budget runs out mid-plan.
-- **Auto-checkpoint** is on by default for projects inside a git work tree: the daemon makes a local commit after each completed task, on the final pass, and when a task is blocked. The daemon composes every commit message itself and never touches remotes; a dirty tree at loop start is refused so checkpoints stay clean.
-- **Files are memory.** `PLAN.md`, `STATE.md`, and `GUIDELINES.md` carry the goal, progress, and rubric. A loop project needs `PLAN.md`; missing `STATE.md` and `GUIDELINES.md` files are seeded automatically.
-- **Messages narrate a run.** A connected chat client can post `info`, `question`, or `results` messages through the bridge. They appear in the dashboard Messages panel.
-- **Engines are pluggable.** `src/engines.js` holds one entry per engine: how to find its CLI, what arguments to run it with, and how to read its event stream. The daemon itself is engine-agnostic. Set `defaultEngine` in `config.json`, override it per loop in the dashboard, or per task through the bridge. An engine that is not installed is greyed out rather than offered.
-- **Workers start clean and constrained.** Codex sessions use workspace-write sandboxing, disable network access inside the sandbox, and route boundary requests through automatic approval review. Claude Code sessions run with `acceptEdits` so they never block on a prompt, `--safe-mode` so a worker ignores your personal `CLAUDE.md`, hooks, skills, and MCP servers, and web tools disabled. The two are not identical: Codex isolates the network at the sandbox boundary, so a shell command it runs cannot reach out, while a shell command run by Claude Code can.
-
-The daemon is plain Node with no package dependencies. Task state, results, transcripts, events, and messages are stored as JSON or NDJSON files. The dashboard is one local HTML file at `http://127.0.0.1:5757`.
-
-## Multi-task loops
-
-A `PLAN.md` written as a top-level list is walked one item per worker:
-
-```markdown
-# Calculator
-
-Users report two bugs in `calculator.html`.
-
-1. Fix the arithmetic.
-2. Fix the `%` button.
-```
-
-`-`, `*`, `+`, and `1.` all count, up to 100 items. Indented lines are detail for the item above them, not items of their own.
-
-Each cycle takes one item. `VERDICT: CONTINUE - done: <item>; next: <item>` closes that item and starts a fresh worker on the next one. `VERDICT: FAIL` keeps the same item and injects the critic fixes into the next worker. `VERDICT: PASS` ends the loop once every unblocked item is complete.
-
-`taskRetries` caps consecutive FAIL cycles on a single item, 1 to 10, default 3. At the cap that item is marked blocked: later workers take the next item instead, the critic stops grading it, and the loop finishes `partial` if the rest passes or `incomplete` if the cycle budget runs out first. Size `maxCycles` at roughly tasks x retries.
-
-### Checkpoints
-
-Auto-checkpoint is on by default for a project inside a git work tree. The daemon commits after each completed item, when an item is blocked, and on the final pass, so every task boundary is a sha you can read, diff, or reset to. The dashboard shows each one on its task chip.
-
-The daemon writes those commit messages itself from the verdict text. Agents never run git, and the daemon never touches a remote: `git add -A .` then `git commit` inside the project folder, nothing else.
-
-It needs two things. The project must be a git work tree, otherwise the toggle is forced off and the dashboard reads `checkpoints off`. And the project tree must be clean when the loop starts, otherwise the loop is refused, so a checkpoint only ever holds work the loop did.
-
-## The dashboard
-
-A left rail navigates the page - waiting on you, active run, recent runs, queue, messages, event log - and holds the loop launcher, live daemon status, and a theme picker with fifteen editor themes remembered locally.
-
-- **Cycle timeline.** The active run shows one card per cycle: verdict, critic summary, duration, and cost. A card working a plan task carries a try tag like `T02 · try 1/3`, and a task that hits its retry budget is marked blocked on the card itself.
-- **Task rail.** A loop with a parsed `PLAN.md` gets a chip per plan task: done chips show their checkpoint sha, the active chip shows its try count, blocked chips show the spent retry budget.
-- **Waiting on you.** Tasks blocked on an answer pin to the top of the page with a rail badge; the block stays hidden while nothing is blocked.
-- **End states.** Recent runs keep loop endings distinct: `passed`, `partial` (passed with blocked tasks), `incomplete` (cycle budget ran out mid-plan), and `maxed` (no passing verdict), plus counts of tasks done and blocked.
-- **Launcher.** The loop form takes a project folder, max cycles, task retries, an engine picker that preselects `defaultEngine` and disables engines that are not installed, an auto-checkpoint toggle (on by default), and polish mode.
-
-The page polls `GET /api/state`, a whitelisted read-only payload: optional metrics like cost and duration are omitted when unknown rather than zero-filled, and project paths are reduced to folder basenames, so absolute paths never leave the daemon.
-
-## How it was built
-
-AgentLoop started as my own bottleneck. I was the relay between ChatGPT planning the architecture and Codex executing the tasks, shuttling plans and results back and forth across multiple projects, and quality slipped whenever I stepped away. A bare retry loop was not the answer: loops without standards rot their context and never improve. The fix was to move the human judgment into the system itself, so I designed the sequential fresh-context loop, the files-as-memory model, the strict critic verdict contract, and the rubric-as-GUIDELINES pattern to mimic a demanding human in the loop. Codex CLI with GPT-5.6 turned that design into working code: the daemon, filesystem store, loop engine, critic, bridge, and dashboard wiring, roughly one focused session per slice.
-
-The engine layer came later. Nothing in the daemon is tied to one CLI: `src/engines.js` takes one entry per engine, and Codex CLI and Claude Code both ship today, either one running as worker and critic. Codex is the default.
-
-## Independent evaluation
-
-The reproducible [query parser evaluation](examples/query-parser) asked for the full repair in one pass. Cycle 1 produced nine passing tests, but a fresh critic found a mixed percent-decoding defect and returned FAIL. Cycle 2 fixed it, added regression coverage, passed 11 tests, and received PASS from a new critic.
-
-[Read the evaluation record](docs/evaluation.md).
-
-## Quickstart
-
-Requirements:
-
-- Node.js 18 or newer
-- Git
-- At least one engine CLI installed and authenticated, found on `PATH` or through an `enginePaths` override. Codex CLI (`codex`) has no version floor; Claude Code (`claude`) needs 2.1.169 or newer, the release that added the `--safe-mode` flag it is launched with
-
-Windows:
+需要 Node.js 18 或更新版本、Git，以及至少一个已安装并登录的执行引擎。AgentLoop 可通过 `PATH` 找到 Codex CLI（`codex`）或 Claude Code（`claude`），也支持在 `config.json` 中配置 `enginePaths`。Claude Code 需要 2.1.169 或更新版本，以支持项目使用的 `--safe-mode` 参数。首次使用 Windows 桌面派单，还需要登录 Codex Desktop。
 
 ```powershell
 git clone https://github.com/haoyang-feng/AgentLoop.git
 cd AgentLoop
-node src\daemon.js
-```
-
-Open `http://127.0.0.1:5757`. Select **+ New loop**, point **Project folder** at a folder containing `PLAN.md`, pick an **Engine**, then select **Start loop**. No dependency install is required.
-
-## Connect a chat client
-
-This is optional: once connected, you can plan and launch real work on your machine from a chat, without opening a terminal.
-
-1. In the dashboard, open **Connector** and select **Start**.
-2. Expose the local bridge on port 5758. For example:
-
-   ```powershell
-   cloudflared tunnel --url http://127.0.0.1:5758
-   ```
-
-3. Copy the authenticated connector URL from the Connector popover. Replace the local host with your tunnel host while preserving `/mcp?key=...`.
-
-   ```text
-   https://<your-tunnel-host>/mcp?key=<token-from-Connector>
-   ```
-
-   Treat this URL as a secret; the token persists in state/mcp-token - delete that file and restart the bridge to rotate it.
-
-4. Add that URL as a custom connector in Claude or ChatGPT, then describe tasks in plain English.
-
-Claude Code can connect to the local bridge directly, no tunnel needed:
-
-```powershell
-claude mcp add --transport http agentloop "http://127.0.0.1:5758/mcp?key=<token-from-Connector>"
-```
-
-The bridge listens on `127.0.0.1:5758` and uses a token. The shared MCP tools include `agentloop_status`, `dispatch_task`, `dispatch_foreground`, `start_loop`, `send_message`, and `receive_attachment`. `dispatch_task` and `start_loop` both take an optional `engine`. The HTTP bridge also provides `share_output_file` for finished files placed directly in `workspace/outbox`, up to 32 MiB per file.
-
-### Dispatch to a Codex desktop conversation
-
-On Windows, `dispatch_task` defaults to opening a new Codex Desktop conversation. Pass `project`, `title`, and `prompt`. Use the exact saved project name, its absolute folder path, or its Codex project ID. If the target project is missing, the connected chat should ask for it before dispatching. For example, ask the connected chat to “Use AgentLoop to open a new Codex conversation in the Calculator project and check the percentage button.”
-
-This workflow requires Codex Desktop on Windows. AgentLoop submits the prompt to a new Codex conversation in that project and asks Windows to open its `codex://threads/...` link. The response includes the conversation ID and link. The run uses a local Codex App Server and the AgentLoop timeout. The explicit `dispatch_foreground` tool also accepts these arguments.
-
-For a queued one-shot task, pass `mode: "background"` to `dispatch_task`. An explicit `engine: "claude"` also uses the queue. Background execution uses the daemon's configured engine when `engine` is omitted. Use `start_loop` for a multi-cycle worker and critic loop.
-
-### Transfer a ChatGPT attachment to Codex
-
-1. Upload the file in a ChatGPT conversation with AgentLoop connected.
-2. Ask ChatGPT to save the original attachment using AgentLoop. To start work right away, also name the Codex Desktop project and describe the task.
-3. Use the returned local path to open the file in Codex. When ChatGPT dispatches a task for you, it passes that path in the task prompt.
-
-After attaching `brief.md`, you can ask ChatGPT, “Use AgentLoop to transfer this original file to my machine. Open a new Codex Desktop conversation in the Calculator project and ask it to read the brief and outline the changes.”
-
-For a ChatGPT attachment, ask the connected chat to use `receive_attachment` first and then pass the tool's `absolutePath` to Codex in the task prompt. The path points to a file in AgentLoop's `workspace/inbox`. Each receipt gets its own directory so uploads with the same name can coexist. This tool accepts one file at a time, up to 32 MiB, and downloads it during the call using the [temporary URL supplied by ChatGPT](https://developers.openai.com/plugins/reference#define-file-inputs).
-
-If your ChatGPT connection uses [OpenAI Secure MCP Tunnel with the stdio adapter](https://github.com/openai/tunnel-client/blob/v0.0.21/docs/connectors.md), its main channel should run `node tools/status-mcp.cjs` from this checkout (or use the script's absolute path). After updating the server, [refresh the existing ChatGPT connection](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata) and confirm that it lists `receive_attachment`. If a fresh attachment is rejected at the origin check, record only the URL's scheme, hostname, and port when diagnosing it. Keep the signed URL and file contents out of logs.
-
-When installing the adapter from a separate checkout, set `AGENTLOOP_CONFIG_PATH` to the active AgentLoop configuration file and `AGENTLOOP_WORKSPACE_PATH` to its existing workspace directory. File receipts and dashboard tools then use the same local paths as the active installation.
-
-## Try the demo loop
-
-With the daemon running, select **+ New loop**:
-
-- **Project folder:** `examples/starter`
-- **Max cycles:** `3`
-- **Engine:** whichever you have installed
-- Select **Start loop**
-
-Cycle 1 deliberately implements only the normal input path. The critic reads `GUIDELINES.md`, rejects the missing hardening and command-line requirements, and emits a FAIL verdict. A later cycle receives those fixes, completes the utility, and passes.
-
-Watch the cycle timeline in **Active run** and critic verdicts in the **Event log**. Open the completed task to see its transcript. Messages posted through the bridge appear in **Messages**.
-
-## Configuration
-
-`config.json` contains the local runtime settings:
-
-| Key | Default | Purpose |
-| --- | --- | --- |
-| `dashboardPort` | `5757` | Local dashboard port. |
-| `maxConcurrent` | `2` | Maximum concurrent queued tasks or loops. |
-| `taskTimeoutMin` | `45` | Timeout in minutes for each worker or critic session. |
-| `defaultEngine` | `codex` | Engine used when a task or loop does not name one. `codex` or `claude`. |
-| `mcpBridge.port` | `5758` | Local MCP bridge port. |
-| `models` | `{ "claude": "opus", "codex": "gpt-5.6-terra" }` | Default model per engine. |
-| `enginePaths` | none | Optional absolute path per engine, for a CLI that is not on `PATH`. |
-
-The shipped `config.json` includes every key above except the optional `enginePaths` key.
-
-A model named on the task or loop itself wins over `models`.
-
-## Supported platforms
-
-Windows is the primary path:
-
-```powershell
-node src\daemon.js
-```
-
-macOS and Linux use the equivalent command:
-
-```bash
 node src/daemon.js
 ```
 
-On every platform, install and authenticate at least one engine CLI first. The daemon and bridge bind to loopback addresses, so a tunnel is required for a hosted connector.
+打开 [本机仪表盘](http://127.0.0.1:5757)，选择 **+ New loop**，指定包含 `PLAN.md` 的项目，选择引擎，再点 **Start loop**。可以用仓库里的 [examples/starter](examples/starter) 试跑。AgentLoop 没有需要额外安装的 npm 运行时依赖。
 
-On Windows, pressing Ctrl-C in the console gracefully finalizes running loops because it raises SIGINT. Scripted process termination (`process.kill` with SIGTERM) on Windows terminates immediately without running shutdown handlers; if terminated this way, restart recovery finalizes interrupted tasks on the next startup.
+Windows、macOS 和 Linux 可以使用同一条启动命令。Codex 桌面前台派单目前支持 Windows。其他系统可以从仪表盘启动后台任务，或者在聊天里明确要求后台执行。
 
-## Roadmap
+## 连接 ChatGPT 或 Claude
 
-- **Research loops.** Cycles that gather sources first, then write against an explicit rubric - reports, docs, briefs.
+1. 在仪表盘打开 **Connector**，点击 **Start**。
+2. 将监听在本机 `127.0.0.1:5758` 的 HTTP 桥接器通过隧道提供给聊天客户端。例如，已安装 Cloudflare Tunnel 客户端时，可运行 `cloudflared tunnel --url http://127.0.0.1:5758`。
+3. 从 **Connector** 面板复制带令牌的连接地址，把本机地址换成隧道域名并保留 `/mcp?key=...`。请保管好完整连接地址，其中包含访问令牌。
+4. 在 ChatGPT 或 Claude 添加该地址作为自定义 MCP 连接，然后在聊天里让 AgentLoop 查询状态。
 
-- **Two-way messages.** The dashboard already receives questions from the chat client; answering from the panel closes the loop.
+如果已经使用 [OpenAI Secure MCP Tunnel](https://github.com/openai/tunnel-client/blob/v0.0.21/docs/connectors.md)，请让隧道的主通道运行本仓库的 `node tools/status-mcp.cjs`，也可以使用脚本的绝对路径。升级后如需同步工具清单，可在 [ChatGPT 中刷新原连接](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)，并确认工具列表中有 `receive_attachment`。
 
-- **More engines.** Codex CLI and Claude Code ship today. The `src/engines.js` registry takes one entry per engine, so a third is additive rather than a rewrite.
+部署到独立目录时，可用 `AGENTLOOP_CONFIG_PATH` 指向现有配置文件，并用 `AGENTLOOP_WORKSPACE_PATH` 指向现有工作目录，使隧道适配器继续使用同一份配置与收件箱。
 
-## License
+### 打开 Codex 桌面前台会话
 
-MIT. See [LICENSE](LICENSE).
+在已连接 AgentLoop 的聊天中，给出保存的项目名和要执行的任务。例如「用 AgentLoop 在 Codex 的 Calculator 项目里新开前台会话，检查百分号按钮的行为。」AgentLoop 会在本机打开会话并返回可用链接。
+
+需要后台执行时，可以在同一句里明确说「放到后台队列」，或在调用 `dispatch_task` 时传入 `mode: "background"`。要执行多轮任务，使用 `start_loop`，也可以从本机仪表盘启动。
+
+### 把 ChatGPT 附件传给 Codex
+
+1. 在已连接 AgentLoop 的 ChatGPT 网页聊天里上传文件。
+2. 发送请求，例如「用 AgentLoop 把这份原文件传到本机，在 Calculator 项目里开一个 Codex 桌面会话，让它读取文件并列出修改计划。」
+3. ChatGPT 先调用 `receive_attachment`。文件会保存到 `workspace/inbox`，工具会返回本地绝对路径和文件大小。随后派单时，ChatGPT 把这个路径放进交给 Codex 的任务里。
+
+如果只需要收件，描述要传的文件即可。要把结果发回聊天，可以通过 HTTP 桥接器调用 `share_output_file`，为直接放在 `workspace/outbox` 中的文件生成 15 分钟下载链接。单个文件上限为 32 MiB。
+
+## 多轮任务如何运行
+
+AgentLoop 每轮启动一个新的执行会话，再启动一个新的审查会话。执行者按 `PLAN.md` 处理一个任务，更新 `STATE.md`。审查者依据项目文件和 `GUIDELINES.md` 检查实际结果。项目文件承接上下文，下一轮可以直接从当前状态继续。缺少 `STATE.md` 或 `GUIDELINES.md` 时，AgentLoop 会创建初始文件。
+
+- `PLAN.md` 顶层的编号或项目符号会成为任务，缩进内容视为上一级任务的说明。最多识别 100 项。
+- 审查通过可结束流程，或按审查结果完成一项后继续下一项。失败会将具体修正意见交给下一轮。单项耗尽重试次数会被标记为阻塞，后续轮次继续处理其他任务。
+- `maxCycles` 默认 3，范围 1 至 50。`taskRetries` 默认 3，范围 1 至 10。开启打磨模式后，首次通过后可以继续验证和改进，直到审查确认交付或用完轮次。
+- Git 项目的自动检查点默认开启，并要求启动时工作区干净。检查点提交保存在本机。
+- 仪表盘区分全部通过、部分通过、轮次用完时仍有计划项，以及轮次用完且未获通过等结果。队列允许独立任务并发，同一个多轮任务按轮次顺序执行。
+
+[试跑示例项目](examples/starter) · [查看可复现的查询解析器评估（英文）](docs/evaluation.md)
+
+## 配置
+
+本机运行参数保存在 `config.json`，常用项如下。
+
+| 参数 | 默认值 | 用途 |
+| --- | --- | --- |
+| `dashboardPort` | `5757` | 本机仪表盘端口 |
+| `mcpBridge.port` | `5758` | 本机 MCP 桥接端口 |
+| `maxConcurrent` | `2` | 后台并发任务或循环数量 |
+| `taskTimeoutMin` | `45` | 单次执行或审查会话的超时时间（分钟） |
+| `defaultEngine` | `codex` | 未明确指定时使用的执行引擎 |
+| `models` | 见 `config.json` | 每个引擎的默认模型，可被任务参数覆盖 |
+| `enginePaths` | 由系统查找 | 可选的引擎可执行文件绝对路径 |
+
+## 项目来源与许可
+
+AgentLoop V2 基于 [Edward Yi 的 AgentLoop](https://github.com/aiedwardyi/AgentLoop)，沿用 [MIT 许可证](LICENSE)。本仓库发布的 V2 增加了 Windows Codex 桌面派单和 ChatGPT 附件直传。
