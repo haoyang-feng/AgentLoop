@@ -34,7 +34,9 @@ test('Dashboard sources compile and stay aligned', () => {
   assert.equal(style(publicHtml), style(replayHtml));
   assert.equal(markup(publicHtml), markup(replayHtml));
   assert.match(publicHtml, /<aside id="rail"/);
-  assert.match(publicHtml, /class="duo duo-main"/);
+  for (const panel of ['hero', 'recent', 'queue', 'messages', 'events']) {
+    assert.match(publicHtml, new RegExp(`<section\\b[^>]*\\sid="${panel}"`));
+  }
   assert.match(publicHtml, /<form id="taskForm"/);
   assert.match(publicHtml, /<link rel="icon" type="image\/png"/);
   assert.match(publicHtml, /<span class="bw">/);

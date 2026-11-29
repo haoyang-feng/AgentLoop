@@ -2,6 +2,7 @@
 const http = require('node:http');
 
 const store = require('./store');
+const codexDesktop = require('./codex-desktop');
 
 // A non-numeric config value reaches http.request as-is and fails every tool call.
 function dashboardPort() {
@@ -95,6 +96,13 @@ function toolFailure(message) {
   };
 }
 
+const projectInput = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 1024,
+  description: 'Exact saved Codex Desktop project name, absolute project folder path, or Codex project ID. Required for foreground dispatch.',
+};
+
 const tools = [
   {
     name: 'agentloop_status',
@@ -104,18 +112,39 @@ const tools = [
   },
   {
     name: 'dispatch_task',
-    description: 'Dispatch a task to AgentLoop.',
+    description: 'Dispatch a one-shot task. By default, open a new Codex Desktop conversation on Windows in the specified project. If the target project is missing, ask the user for it before calling. Use mode "background" only if the user requests background execution. An explicit Claude task uses the background queue.',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string' },
         prompt: { type: 'string' },
         engine: { type: 'string', enum: ['claude', 'codex'] },
+        project: projectInput,
+        mode: {
+          type: 'string',
+          enum: ['foreground', 'background'],
+          description: 'Defaults to foreground for Codex or when engine is omitted. Foreground requires Codex. Background uses the AgentLoop queue.',
+        },
       },
       required: ['title', 'prompt'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false },
+  },
+  {
+    name: 'dispatch_foreground',
+    description: 'Explicitly start a one-shot task in a new Windows Codex Desktop conversation. Ask for the target Codex project if it is missing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectInput,
+        title: { type: 'string', minLength: 1, maxLength: 120 },
+        prompt: { type: 'string', minLength: 1, maxLength: 100000 },
+      },
+      required: ['project', 'title', 'prompt'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, idempotentHint: false },
   },
   {
     name: 'start_loop',
@@ -157,6 +186,29 @@ function daemonError(response) {
     : `Daemon request failed (${response.statusCode}).`;
 }
 
+async function dispatchDesktopTask(args) {
+  const fields = { project: projectInput.maxLength, title: 120, prompt: 100000 };
+  if (typeof args.project !== 'string' || !args.project.trim()) {
+    return toolFailure('A Codex Desktop project is required for foreground dispatch. Ask the user for its exact saved name, absolute folder path, or project ID.');
+  }
+  for (const [key, limit] of Object.entries(fields)) {
+    if (typeof args[key] !== 'string' || !args[key].trim() || args[key].length > limit) {
+      return toolFailure(key + ' must be nonempty text of at most ' + limit + ' characters.');
+    }
+  }
+  try {
+    const timeoutMinutes = Number(store.config.taskTimeoutMin);
+    return toolResult(await codexDesktop.dispatchForeground({
+      project: args.project.trim(),
+      title: args.title.trim(),
+      prompt: args.prompt,
+      timeoutMinutes: Number.isFinite(timeoutMinutes) && timeoutMinutes > 0 ? timeoutMinutes : 45,
+    }));
+  } catch (error) {
+    return toolFailure(error.message);
+  }
+}
+
 async function callTool(params) {
   const name = params && typeof params.name === 'string' ? params.name : '';
   const args = params && params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
@@ -173,6 +225,19 @@ async function callTool(params) {
   }
 
   if (name === 'dispatch_task') {
+    if (args.mode !== undefined && args.mode !== 'foreground' && args.mode !== 'background') {
+      return toolFailure('mode must be foreground or background.');
+    }
+    if (args.engine !== undefined && args.engine !== 'claude' && args.engine !== 'codex') {
+      return toolFailure('engine must be claude or codex.');
+    }
+    if (args.engine === 'claude' && args.mode === 'foreground') {
+      return toolFailure('Foreground dispatch requires the Codex engine.');
+    }
+    if (args.mode !== 'background' && args.engine !== 'claude') {
+      return dispatchDesktopTask(args);
+    }
+
     const response = await daemonRequest('/api/dispatch', {
       title: args.title,
       prompt: args.prompt,
@@ -183,6 +248,10 @@ async function callTool(params) {
     return response.statusCode >= 200 && response.statusCode < 300
       ? toolResult({ id: response.value?.id })
       : toolFailure(daemonError(response));
+  }
+
+  if (name === 'dispatch_foreground') {
+    return dispatchDesktopTask(args);
   }
 
   if (name === 'start_loop') {

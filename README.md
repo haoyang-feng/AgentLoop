@@ -139,7 +139,15 @@ Claude Code can connect to the local bridge directly, no tunnel needed:
 claude mcp add --transport http agentloop "http://127.0.0.1:5758/mcp?key=<token-from-Connector>"
 ```
 
-The bridge listens only on `127.0.0.1:5758`, uses a token, and exposes `agentloop_status`, `dispatch_task`, `start_loop`, and `send_message`. `dispatch_task` and `start_loop` both take an optional `engine`.
+The bridge listens only on `127.0.0.1:5758`, uses a token, and exposes `agentloop_status`, `dispatch_task`, `dispatch_foreground`, `start_loop`, and `send_message`. `dispatch_task` and `start_loop` both take an optional `engine`.
+
+### Dispatch to a Codex desktop conversation
+
+On Windows, `dispatch_task` defaults to opening a new Codex Desktop conversation. Pass `project`, `title`, and `prompt`. Use the exact saved project name, its absolute folder path, or its Codex project ID. If the target project is missing, the connected chat should ask for it before dispatching. For example, ask the connected chat to “Use AgentLoop to open a new Codex conversation in the Calculator project and check the percentage button.”
+
+AgentLoop submits the prompt to a new Codex conversation in that project and asks Windows to open its `codex://threads/...` link. The response includes the conversation ID and link. The run uses a local Codex App Server and the AgentLoop timeout. The explicit `dispatch_foreground` tool also accepts these arguments.
+
+For a queued one-shot task, pass `mode: "background"` to `dispatch_task`. An explicit `engine: "claude"` also uses the queue. Background execution uses the daemon's configured engine when `engine` is omitted. Use `start_loop` for a multi-cycle worker/critic loop.
 
 ## Try the demo loop
 
